@@ -21,6 +21,7 @@ const wholesaleOrderRoutes = require('./routes/wholesaleOrders');
 const wholesalePaymentRoutes = require('./routes/wholesalePayments');
 const cashierOrderRoutes = require('./routes/cashierOrders');
 const arcaRoutes = require('./routes/arca');
+const whatsappRoutes = require('./routes/whatsapp');
 
 const pool = require('./db/pool');
 
@@ -177,6 +178,30 @@ async function runMigrations() {
         created_at TIMESTAMPTZ DEFAULT NOW()
       )
     `);
+    // ── Mensajes de WhatsApp a clientes de fidelización ──
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS whatsapp_templates (
+        id SERIAL PRIMARY KEY,
+        nombre VARCHAR(100) NOT NULL,
+        mensaje TEXT NOT NULL,
+        activo BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS whatsapp_envios (
+        id SERIAL PRIMARY KEY,
+        client_id INTEGER REFERENCES loyalty_clients(id) ON DELETE SET NULL,
+        template_id INTEGER REFERENCES whatsapp_templates(id) ON DELETE SET NULL,
+        telefono VARCHAR(30),
+        mensaje TEXT NOT NULL,
+        modo VARCHAR(12) NOT NULL DEFAULT 'individual' CHECK (modo IN ('individual','masivo')),
+        enviado_por INTEGER REFERENCES users(id),
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_whatsapp_envios_client ON whatsapp_envios (client_id, created_at DESC)`);
     // Tablas de merma de productos
     await client.query(`
       CREATE TABLE IF NOT EXISTS mermas (
@@ -371,6 +396,7 @@ app.use('/api/wholesale-orders', wholesaleOrderRoutes);
 app.use('/api/wholesale-payments', wholesalePaymentRoutes);
 app.use('/api/pedidos-caja', cashierOrderRoutes);
 app.use('/api/arca', arcaRoutes);
+app.use('/api/whatsapp', whatsappRoutes);
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', service: 'Mimí POS' }));
 

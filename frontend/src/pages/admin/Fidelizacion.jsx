@@ -1,14 +1,9 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import api from '../../services/api'
 import toast from 'react-hot-toast'
-
-const fmt = (v) => `$${parseFloat(v || 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })}`
-const fmtPts = (v) => parseInt(v || 0).toLocaleString('es-AR')
-const parseTS = (v) => v ? new Date(String(v).replace(' ', 'T').replace(/(\+\d{2})$/, '$1:00')) : new Date('invalid')
-
-const NIVEL_BADGE = { Bronce: 'bg-amber-100 text-amber-700', Plata: 'bg-slate-100 text-slate-600', Oro: 'bg-yellow-100 text-yellow-600' }
-const TIPO_BADGE = { acumulacion: 'bg-green-100 text-green-700', canje: 'bg-blue-100 text-blue-700', ajuste_manual: 'bg-purple-100 text-purple-700', anulacion: 'bg-red-100 text-red-700', vencimiento: 'bg-gray-100 text-gray-500' }
-const TIPO_LABEL = { acumulacion: 'Acumulación', canje: 'Canje', ajuste_manual: 'Ajuste manual', anulacion: 'Anulación', vencimiento: 'Vencimiento' }
+import { fmtPts, parseTS, NIVEL_BADGE, TIPO_BADGE, TIPO_LABEL } from './fidelizacionUtils'
+import Clientes from './FidelizacionClientes'
+import MensajesWhatsApp from '../../components/whatsapp/MensajesWhatsApp'
 
 export default function Fidelizacion() {
   const [tab, setTab] = useState('dashboard')
@@ -19,6 +14,7 @@ export default function Fidelizacion() {
     { id: 'movimientos', label: 'Movimientos' },
     { id: 'config', label: 'Configuración' },
     { id: 'beneficios', label: 'Beneficios' },
+    { id: 'whatsapp', label: 'Mensajes WhatsApp' },
   ]
 
   return (
@@ -40,6 +36,7 @@ export default function Fidelizacion() {
       {tab === 'movimientos' && <Movimientos />}
       {tab === 'config' && <Configuracion />}
       {tab === 'beneficios' && <Beneficios />}
+      {tab === 'whatsapp' && <MensajesWhatsApp />}
     </div>
   )
 }
@@ -104,142 +101,6 @@ function Dashboard() {
           </div>
         </div>
       </div>
-    </div>
-  )
-}
-
-// ── Clientes ───────────────────────────────────────────────────────────────
-function Clientes() {
-  const [clientes, setClientes] = useState([])
-  const [total, setTotal] = useState(0)
-  const [search, setSearch] = useState('')
-  const [page, setPage] = useState(1)
-  const [selected, setSelected] = useState(null)
-  const [ajusteForm, setAjusteForm] = useState({ puntos: '', notas: '' })
-  const [saving, setSaving] = useState(false)
-
-  const load = useCallback(async () => {
-    try {
-      const r = await api.get(`/loyalty/clientes?search=${search}&page=${page}&limit=30`)
-      setClientes(r.data.data); setTotal(r.data.total)
-    } catch { toast.error('Error al cargar clientes') }
-  }, [search, page])
-
-  useEffect(() => { load() }, [load])
-
-  const openDetail = async (c) => {
-    const r = await api.get(`/loyalty/clientes/${c.id}`)
-    setSelected(r.data)
-  }
-
-  const handleAjuste = async (e) => {
-    e.preventDefault()
-    setSaving(true)
-    try {
-      const r = await api.post(`/loyalty/clientes/${selected.id}/ajuste`, ajusteForm)
-      setSelected(prev => ({ ...prev, ...r.data }))
-      setAjusteForm({ puntos: '', notas: '' })
-      toast.success('Puntos ajustados')
-      load()
-    } catch (err) { toast.error(err.response?.data?.error || 'Error') }
-    finally { setSaving(false) }
-  }
-
-  if (selected) return (
-    <div className="space-y-4 max-w-2xl">
-      <button onClick={() => setSelected(null)} className="text-mimi-500 text-sm hover:underline">← Volver</button>
-      <div className="card p-5">
-        <div className="flex items-start justify-between">
-          <div>
-            <h2 className="text-lg font-bold">{selected.nombre}</h2>
-            <p className="text-sm text-[#444444]">{selected.whatsapp && `📱 ${selected.whatsapp}`} {selected.email && `· ✉️ ${selected.email}`}</p>
-          </div>
-          <div className="text-right">
-            <p className="text-2xl font-bold text-mimi-500">{fmtPts(selected.puntos_vigentes)} pts</p>
-            <span className={`text-xs px-2.5 py-1 rounded-full font-semibold ${NIVEL_BADGE[selected.nivel] || ''}`}>{selected.nivel}</span>
-          </div>
-        </div>
-        <p className="text-xs text-[#444444] mt-1">Total histórico: {fmtPts(selected.puntos_total_historico)} pts</p>
-      </div>
-
-      <div className="card p-5">
-        <h3 className="text-sm font-bold uppercase tracking-wide mb-3">Ajuste manual de puntos</h3>
-        <form onSubmit={handleAjuste} className="flex gap-2 items-end">
-          <div className="flex-1">
-            <label className="text-xs text-[#444444] mb-1 block">Puntos (positivo = sumar, negativo = restar)</label>
-            <input type="number" className="input-field text-sm" placeholder="ej: 500 o -200" value={ajusteForm.puntos} onChange={e => setAjusteForm(f => ({ ...f, puntos: e.target.value }))} required />
-          </div>
-          <div className="flex-1">
-            <label className="text-xs text-[#444444] mb-1 block">Motivo</label>
-            <input className="input-field text-sm" placeholder="Motivo del ajuste" value={ajusteForm.notas} onChange={e => setAjusteForm(f => ({ ...f, notas: e.target.value }))} />
-          </div>
-          <button type="submit" disabled={saving} className="btn-primary py-2.5 px-4 shrink-0">Aplicar</button>
-        </form>
-      </div>
-
-      <div className="card p-0 overflow-hidden">
-        <div className="px-5 py-3 border-b border-[#E5E7EB]">
-          <h3 className="text-sm font-bold uppercase tracking-wide">Movimientos</h3>
-        </div>
-        <div className="divide-y divide-[#E5E7EB] max-h-80 overflow-auto">
-          {selected.movimientos?.map(m => (
-            <div key={m.id} className="flex items-center justify-between px-5 py-2.5">
-              <div>
-                <span className={`text-xs px-2 py-0.5 rounded-full font-medium mr-2 ${TIPO_BADGE[m.tipo] || ''}`}>{TIPO_LABEL[m.tipo]}</span>
-                <span className="text-xs text-[#444444]">{m.notas || m.beneficio_nombre || ''}</span>
-                <p className="text-xs text-[#AAAAAA] mt-0.5">{parseTS(m.created_at).toLocaleDateString('es-AR')}</p>
-              </div>
-              <span className={`text-sm font-bold ${m.puntos > 0 ? 'text-green-600' : 'text-red-500'}`}>
-                {m.puntos > 0 ? '+' : ''}{fmtPts(m.puntos)}
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  )
-
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap gap-3">
-        <input className="input-field flex-1" placeholder="Buscar por nombre, WhatsApp o email..." value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} />
-      </div>
-      <div className="card p-0">
-        <div className="overflow-x-auto">
-        <table className="w-full text-sm min-w-[640px]">
-          <thead>
-            <tr className="bg-mimi-50">
-              <th className="text-left py-3 px-4 text-xs font-semibold uppercase tracking-wide text-[#444444]">Cliente</th>
-              <th className="text-left py-3 px-4 text-xs font-semibold uppercase tracking-wide text-[#444444]">Contacto</th>
-              <th className="text-left py-3 px-4 text-xs font-semibold uppercase tracking-wide text-[#444444]">Nivel</th>
-              <th className="text-right py-3 px-4 text-xs font-semibold uppercase tracking-wide text-[#444444]">Puntos vigentes</th>
-              <th className="py-3 px-4"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {clientes.map((c, i) => (
-              <tr key={c.id} className={i % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'}>
-                <td className="py-3 px-4 font-medium text-[#111111]">{c.nombre}</td>
-                <td className="py-3 px-4 text-[#444444] text-xs">{c.whatsapp && `📱 ${c.whatsapp}`}{c.whatsapp && c.email && ' · '}{c.email && `✉️ ${c.email}`}</td>
-                <td className="py-3 px-4"><span className={`text-xs px-2 py-0.5 rounded-full font-semibold ${NIVEL_BADGE[c.nivel] || ''}`}>{c.nivel}</span></td>
-                <td className="py-3 px-4 text-right font-bold text-mimi-500">{fmtPts(c.puntos_vigentes)}</td>
-                <td className="py-3 px-4 text-right"><button onClick={() => openDetail(c)} className="text-mimi-500 hover:underline text-xs font-medium">Ver detalle</button></td>
-              </tr>
-            ))}
-            {clientes.length === 0 && <tr><td colSpan="5" className="text-center py-10 text-[#444444]">No hay clientes registrados aún</td></tr>}
-          </tbody>
-        </table>
-        </div>
-      </div>
-      {total > 30 && (
-        <div className="flex justify-between items-center text-sm text-[#444444]">
-          <span>{total} clientes</span>
-          <div className="flex gap-2">
-            <button disabled={page === 1} onClick={() => setPage(p => p - 1)} className="btn-secondary py-1 px-3 text-xs">Anterior</button>
-            <button disabled={page * 30 >= total} onClick={() => setPage(p => p + 1)} className="btn-secondary py-1 px-3 text-xs">Siguiente</button>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

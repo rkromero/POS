@@ -108,7 +108,8 @@ async function getClientes(req, res, next) {
       `SELECT lc.*,
         (SELECT MAX(s.created_at) FROM sales s
          WHERE (s.cliente_whatsapp = lc.whatsapp AND lc.whatsapp IS NOT NULL)
-            OR (s.cliente_email = lc.email AND lc.email IS NOT NULL)) as ultima_compra
+            OR (s.cliente_email = lc.email AND lc.email IS NOT NULL)) as ultima_compra,
+        (SELECT MAX(we.created_at) FROM whatsapp_envios we WHERE we.client_id = lc.id) as ultimo_whatsapp
        FROM loyalty_clients lc ${where}
        ORDER BY lc.puntos_vigentes DESC
        LIMIT $${params.length - 1} OFFSET $${params.length}`,

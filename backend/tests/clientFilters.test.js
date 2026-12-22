@@ -3,7 +3,20 @@ const assert = require('node:assert/strict');
 const {
   parseClientFilters, buildClientConditions, toWhere, enteroPositivo,
 } = require('../src/services/clientFilters');
-const { validarRecibidos } = require('../src/controllers/whatsappController');
+const { validarRecibidos, validarIdsEliminar } = require('../src/controllers/whatsappController');
+
+test('validarIdsEliminar', () => {
+  assert.deepEqual(validarIdsEliminar({ ids: [3, '4', 3] }), { ids: [3, 4] });
+  assert.ok(validarIdsEliminar({ ids: [] }).error);
+  assert.ok(validarIdsEliminar({}).error);
+  assert.ok(validarIdsEliminar(null).error);
+  assert.ok(validarIdsEliminar({ ids: 'x' }).error);
+  assert.ok(validarIdsEliminar({ ids: [1, 0] }).error);
+  assert.ok(validarIdsEliminar({ ids: [1, 'abc'] }).error);
+  assert.ok(validarIdsEliminar({ ids: [1.5] }).error);
+  assert.equal(validarIdsEliminar({ ids: new Array(500).fill(1) }).ids.length, 1);
+  assert.ok(validarIdsEliminar({ ids: new Array(501).fill(1) }).error);
+});
 
 test('parseClientFilters: sin filtros', () => {
   assert.deepEqual(parseClientFilters({}).filtros, { search: '', templateId: null, recibido: null, sinEnvioDias: null });

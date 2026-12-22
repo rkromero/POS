@@ -25,5 +25,8 @@ router.get('/envios', requireWhatsApp, ctrl.getEnvios);
 router.post('/envios', requireWhatsApp, ctrl.createEnvio);
 // ¿Quiénes de estos clientes ya recibieron la plantilla?
 router.post('/envios/recibidos', requireWhatsApp, ctrl.getRecibidos);
+// Quitar envíos registrados por error (el cliente vuelve a quedar habilitado): sólo admin
+router.post('/envios/eliminar', requireAdmin, ctrl.deleteEnvios);
+router.delete('/envios/:id', requireAdmin, ctrl.deleteEnvio);
 
 module.exports = router;

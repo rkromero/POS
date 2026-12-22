@@ -22,9 +22,9 @@ function validarPlantilla(body = {}) {
   const nombre = typeof body.nombre === 'string' ? body.nombre.trim() : '';
   const mensaje = typeof body.mensaje === 'string' ? body.mensaje.trim() : '';
   if (!nombre) return { error: 'El nombre es obligatorio' };
-  if (nombre.length > MAX_NOMBRE) return { error: `El nombre no puede superar ${MAX_NOMBRE} caracteres` };
+  if (MAX_NOMBRE < nombre.length) return { error: `El nombre no puede superar ${MAX_NOMBRE} caracteres` };
   if (!mensaje) return { error: 'El mensaje es obligatorio' };
-  if (mensaje.length > MAX_MENSAJE) return { error: `El mensaje no puede superar ${MAX_MENSAJE} caracteres` };
+  if (MAX_MENSAJE < mensaje.length) return { error: `El mensaje no puede superar ${MAX_MENSAJE} caracteres` };
   return { nombre, mensaje };
 }
 
@@ -88,7 +88,7 @@ async function getDestinatarios(req, res, next) {
     let limit = null;
     if (req.query.limit !== undefined && String(req.query.limit).trim() !== '') {
       limit = enteroPositivo(req.query.limit);
-      if (!limit || limit > MAX_DESTINATARIOS) return badRequest(res, `limit debe ser un entero entre 1 y ${MAX_DESTINATARIOS}`);
+      if (!limit || MAX_DESTINATARIOS < limit) return badRequest(res, `limit debe ser un entero entre 1 y ${MAX_DESTINATARIOS}`);
     }
     const { conds, params } = buildClientConditions(parsed.filtros);
     conds.unshift(`lc.whatsapp IS NOT NULL AND TRIM(lc.whatsapp) <> ''`);
@@ -113,7 +113,7 @@ function validarRecibidos(body = {}) {
   const templateId = parseId(body.template_id);
   if (!templateId) return { error: 'Plantilla inválida' };
   if (!Array.isArray(body.client_ids)) return { error: 'client_ids debe ser una lista' };
-  if (body.client_ids.length > MAX_DESTINATARIOS) return { error: `Máximo ${MAX_DESTINATARIOS} clientes por consulta` };
+  if (MAX_DESTINATARIOS < body.client_ids.length) return { error: `Máximo ${MAX_DESTINATARIOS} clientes por consulta` };
   const ids = [];
   for (const v of body.client_ids) {
     const id = parseId(v);
@@ -134,7 +134,7 @@ async function getRecibidos(req, res, next) {
        WHERE template_id = $1 AND client_id = ANY($2::int[])`,
       [v.templateId, v.clientIds]
     );
-    res.json({ ids: r.rows.map(x => x.client_id) });
+    res.json({ ids: r.rows.map(function (fila) { return fila.client_id; }) });
   } catch (err) { next(err); }
 }
 
@@ -151,7 +151,7 @@ async function createEnvio(req, res, next) {
     if (!tel || tel.length > 30) return badRequest(res, 'Teléfono inválido');
     const texto = typeof mensaje === 'string' ? mensaje.trim() : '';
     if (!texto) return badRequest(res, 'El mensaje es obligatorio');
-    if (texto.length > MAX_MENSAJE) return badRequest(res, `El mensaje no puede superar ${MAX_MENSAJE} caracteres`);
+    if (MAX_MENSAJE < texto.length) return badRequest(res, `El mensaje no puede superar ${MAX_MENSAJE} caracteres`);
     if (!MODOS.includes(modo)) return badRequest(res, 'Modo inválido');
 
     const cli = await pool.query('SELECT id FROM loyalty_clients WHERE id = $1', [clientId]);
@@ -188,7 +188,44 @@ async function getEnvios(req, res, next) {
   } catch (err) { next(err); }
 }
 
+// ── Quitar envíos registrados por error (admin) ────────────────
+const MAX_ELIMINAR = 500;
+
+// Valida { ids }: lista de 1 a 500 enteros positivos. Devuelve { error } o { ids }
+function validarIdsEliminar(body = {}) {
+  const lista = body && body.ids;
+  if (!Array.isArray(lista) || lista.length === 0) return { error: 'ids debe ser una lista con al menos un ID' };
+  if (MAX_ELIMINAR < lista.length) return { error: `Máximo ${MAX_ELIMINAR} envíos por vez` };
+  const ids = [];
+  for (const v of lista) {
+    const id = parseId(v);
+    if (!id) return { error: 'ids contiene un ID inválido' };
+    ids.push(id);
+  }
+  return { ids: [...new Set(ids)] };
+}
+
+async function deleteEnvio(req, res, next) {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) return badRequest(res, 'ID inválido');
+    const r = await pool.query('DELETE FROM whatsapp_envios WHERE id = $1 RETURNING id', [id]);
+    if (!r.rows[0]) return res.status(404).json({ error: 'Envío no encontrado' });
+    res.json({ ok: true, eliminados: 1 });
+  } catch (err) { next(err); }
+}
+
+async function deleteEnvios(req, res, next) {
+  try {
+    const v = validarIdsEliminar(req.body);
+    if (v.error) return badRequest(res, v.error);
+    const r = await pool.query('DELETE FROM whatsapp_envios WHERE id = ANY($1::int[])', [v.ids]);
+    res.json({ ok: true, eliminados: r.rowCount });
+  } catch (err) { next(err); }
+}
+
 module.exports = {
+  deleteEnvio, deleteEnvios, validarIdsEliminar,
   getTemplates, createTemplate, updateTemplate, deleteTemplate,
   getDestinatarios, createEnvio, getEnvios, getRecibidos,
   validarPlantilla, validarRecibidos,

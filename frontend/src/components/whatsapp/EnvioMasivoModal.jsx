@@ -6,6 +6,9 @@ import PlantillaSelector, { usePlantillasWhatsApp } from './PlantillaSelector'
 import {
   normalizarTelefonoAR, renderMensaje, abrirWhatsApp, esperaAleatoria, formatDuracion,
 } from '../../utils/whatsapp'
+import {
+  beep, prepararAudio, crearParpadeoTitulo, pedirPermisoNotificaciones, notificar,
+} from '../../utils/avisos'
 
 const ESTADO_BADGE = {
   pendiente: 'bg-gray-100 text-gray-500',
@@ -16,10 +19,15 @@ const ESTADO_LABEL = { pendiente: 'Pendiente', enviado: 'Abierto', saltado: 'Sal
 
 const fmtReloj = (ms) => {
   const s = Math.max(0, Math.ceil(ms / 1000))
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-// Envío masivo: abre los chats de a uno, con una espera aleatoria entre cada uno
+const TITULO_LISTO = '🟢 Listo: siguiente chat'
+
+// Envío masivo: abre los chats de a uno, con una espera aleatoria entre cada uno.
+// Cada chat se abre SÓLO con un click del usuario: los navegadores bloquean en
+// silencio abrir whatsapp:// (o ventanas) sin un gesto, y entonces se registrarían
+// envíos que nunca ocurrieron.
 export default function EnvioMasivoModal({ clientes, titulo, onClose }) {
   const plantillas = usePlantillasWhatsApp()
   const [plantilla, setPlantilla] = useState(null)
@@ -31,10 +39,12 @@ export default function EnvioMasivoModal({ clientes, titulo, onClose }) {
   const [deadline, setDeadline] = useState(null)
   const [restantePausa, setRestantePausa] = useState(null)
   const [pausado, setPausado] = useState(false)
-  const [bloqueado, setBloqueado] = useState(false)
   const [now, setNow] = useState(Date.now())
   const registrados = useRef(new Set())
-  const pausadoRef = useRef(false)
+  const botonRef = useRef(null)
+  const avisadoDeadline = useRef(null)
+  const parpadeo = useRef(null)
+  if (!parpadeo.current) parpadeo.current = crearParpadeoTitulo()
 
   const { validos, omitidos } = useMemo(() => {
     const validos = [], omitidos = []
@@ -76,30 +86,45 @@ export default function EnvioMasivoModal({ clientes, titulo, onClose }) {
   const hi = Math.max(lo, Number(maxSeg) || 0, Number(minSeg) || 0)
   const estimado = Math.max(0, cola.length - 1) * ((lo + hi) / 2)
 
-  // Reloj de la cuenta regresiva (se limpia al pausar, cancelar o desmontar)
+  // deadline: momento (ms) en que se habilita el próximo chat; null = sin espera.
+  // Se compara contra Date.now(), así la cuenta es correcta aunque la pestaña
+  // esté en segundo plano y el navegador frene los timers.
+  const esperando = deadline !== null && now < deadline
+  const listo = fase === 'cola' && !pausado && !esperando && restantePausa === null
+  const actual = items[idx]
+
+  // Reloj de la cuenta regresiva (se limpia al pausar, terminar o desmontar)
   useEffect(() => {
-    if (fase !== 'cola' || !deadline) return
+    if (fase !== 'cola' || deadline === null || pausado || !esperando) return
     const t = setInterval(() => setNow(Date.now()), 500)
     return () => clearInterval(t)
-  }, [fase, deadline])
+  }, [fase, deadline, pausado, esperando])
 
-  // Al llegar a cero, intenta abrir el próximo chat automáticamente
+  // Cuando se habilita el próximo chat: foco en el botón y avisos (una vez por espera)
   useEffect(() => {
-    if (fase === 'cola' && deadline && now >= deadline) abrir(idx, items, false)
-  }, [now, deadline, fase]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!listo) return
+    botonRef.current?.focus()
+    if (deadline === null || avisadoDeadline.current === deadline) return
+    avisadoDeadline.current = deadline
+    beep()
+    parpadeo.current.start(TITULO_LISTO)
+    if (actual) notificar('Listo para el siguiente chat', `Abrí el chat de ${actual.cliente.nombre}`)
+  }, [listo, deadline, actual])
+
+  // Al volver a la ventana se deja de parpadear; al desmontar se restaura el título
+  useEffect(() => {
+    const alVolver = () => parpadeo.current.stop()
+    window.addEventListener('focus', alVolver)
+    return () => { window.removeEventListener('focus', alVolver); parpadeo.current.stop() }
+  }, [])
 
   const marcar = (i, estado) => setItems(prev => prev.map((it, j) => (j === i ? { ...it, estado } : it)))
 
-  const programar = (ms) => {
-    if (pausadoRef.current) { setRestantePausa(ms); setDeadline(null) }
-    else { setDeadline(Date.now() + ms); setNow(Date.now()) }
-  }
-
-  const avanzar = (i, lista) => {
-    const next = i + 1
-    if (next >= lista.length) { setDeadline(null); setFase('fin'); return }
-    setIdx(next)
-    programar(esperaAleatoria(lo, hi) * 1000)
+  const finalizar = () => {
+    parpadeo.current.stop()
+    setDeadline(null)
+    setRestantePausa(null)
+    setFase('fin')
   }
 
   const registrar = (it) => {
@@ -111,67 +136,78 @@ export default function EnvioMasivoModal({ clientes, titulo, onClose }) {
     }).catch(() => toast.error(`No se pudo registrar el envío a ${it.cliente.nombre}`))
   }
 
-  function abrir(i, lista, manual) {
-    const it = lista[i]
-    if (!it || it.estado !== 'pendiente') return
-    setDeadline(null)
-    if (!abrirWhatsApp(it.phone, it.mensaje)) {
-      setBloqueado(true)
-      if (manual) toast.error('El navegador bloqueó la ventana. Habilitá las ventanas emergentes.')
+  // Sólo se llama desde el click del botón principal (gesto del usuario)
+  const abrir = () => {
+    if (!listo || !actual || actual.estado !== 'pendiente') return
+    parpadeo.current.stop()
+    if (!abrirWhatsApp(actual.phone, actual.mensaje)) {
+      // Modo WhatsApp Web con ventanas emergentes bloqueadas: no se registra nada
+      toast.error('El navegador bloqueó la ventana de WhatsApp. Habilitá las ventanas emergentes y volvé a tocar el botón.')
       return
     }
-    setBloqueado(false)
-    marcar(i, 'enviado')
-    registrar(it)
-    avanzar(i, lista)
+    marcar(idx, 'enviado')
+    registrar(actual)
+    const next = idx + 1
+    if (next >= items.length) { finalizar(); return }
+    setIdx(next)
+    setDeadline(Date.now() + esperaAleatoria(lo, hi) * 1000)
+    setNow(Date.now())
   }
 
   const iniciar = () => {
     if (!plantilla || cola.length === 0 || verificando || verifError) return
     const ok = window.confirm(
-      `Se van a abrir ${cola.length} chats de WhatsApp, de a uno, con una espera aleatoria de ${lo} a ${hi} segundos entre cada uno.\n\n` +
-      `Duración estimada: ~${formatDuracion(estimado)}.\n` +
-      `En cada chat tenés que presionar "Enviar" en WhatsApp.\n\n¿Comenzar?`
+      `Se van a enviar ${cola.length} mensajes de WhatsApp, de a uno, con una espera aleatoria de ${lo} a ${hi} segundos entre cada uno.\n\n` +
+      `Duración estimada: ~${formatDuracion(estimado)}.\n\n` +
+      `Para cada cliente:\n` +
+      `1) Tocá "Abrir chat": se abre WhatsApp con el mensaje escrito; presioná Enter (o Enviar) en WhatsApp.\n` +
+      `2) Volvé a esta ventana y, cuando termine la cuenta, tocá "Abrir chat" (o presioná Enter).\n\n¿Comenzar?`
     )
     if (!ok) return
+    // Dentro del click: habilitar sonido y (opcional) pedir permiso de notificaciones
+    prepararAudio()
+    pedirPermisoNotificaciones()
     const lista = cola.map(v => ({ ...v, mensaje: renderMensaje(plantilla.mensaje, v.cliente), estado: 'pendiente' }))
     setItems(lista)
     setIdx(0)
+    setDeadline(null) // el primero queda listo para abrir con un click
+    setRestantePausa(null)
+    setPausado(false)
     setFase('cola')
-    abrir(0, lista, true) // el primero se abre con el click del usuario
   }
 
   const pausar = () => {
-    pausadoRef.current = true
     setPausado(true)
-    if (deadline) { setRestantePausa(Math.max(0, deadline - Date.now())); setDeadline(null) }
+    if (esperando) { setRestantePausa(Math.max(0, deadline - Date.now())); setDeadline(null) }
   }
 
   const reanudar = () => {
-    pausadoRef.current = false
     setPausado(false)
     if (restantePausa !== null) { setDeadline(Date.now() + restantePausa); setNow(Date.now()); setRestantePausa(null) }
   }
 
+  // Saltar no registra nada: el cliente sigue habilitado para otro envío.
+  // La espera en curso se mantiene (cuenta desde el último chat abierto).
   const saltar = () => {
-    if (!items[idx] || items[idx].estado !== 'pendiente') return
-    setBloqueado(false)
+    if (!actual || actual.estado !== 'pendiente') return
     marcar(idx, 'saltado')
-    avanzar(idx, items)
+    const next = idx + 1
+    if (next >= items.length) { finalizar(); return }
+    setIdx(next)
   }
 
-  const cancelar = () => { setDeadline(null); setRestantePausa(null); setFase('fin') }
+  const cancelar = () => finalizar()
 
   const cerrar = () => {
     if (fase === 'cola' && !window.confirm('¿Cancelar el envío masivo en curso?')) return
+    parpadeo.current.stop()
     setDeadline(null)
     cerrarFinal()
   }
 
   const procesados = items.filter(i => i.estado !== 'pendiente').length
   const abiertos = items.filter(i => i.estado === 'enviado').length
-  const actual = items[idx]
-  const restante = deadline ? deadline - now : restantePausa
+  const restante = esperando ? deadline - now : restantePausa
 
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
@@ -255,34 +291,29 @@ export default function EnvioMasivoModal({ clientes, titulo, onClose }) {
             </div>
 
             {fase === 'cola' && actual && (
-              <div className="bg-mimi-50 rounded-xl p-3 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs text-[#444444]">Próximo ({idx + 1} de {items.length})</p>
-                    <p className="font-semibold text-[#111111]">{actual.cliente.nombre} <span className="text-xs font-normal text-[#444444]">+{actual.phone}</span></p>
-                  </div>
-                  <div className="text-right">
-                    {bloqueado
-                      ? <p className="text-sm font-semibold text-amber-700">Presioná "Abrir ahora"</p>
-                      : pausado
-                        ? <p className="text-sm font-semibold text-[#444444]">En pausa {restante !== null && `(${fmtReloj(restante)})`}</p>
-                        : restante !== null && <p className="text-2xl font-bold font-mono text-mimi-500">{fmtReloj(restante)}</p>}
-                  </div>
-                </div>
+              <div className="space-y-3">
+                <ol className="text-sm text-[#444444] bg-gray-50 border border-[#E5E7EB] rounded-xl px-4 py-3 space-y-1 list-decimal list-inside">
+                  <li>Se abre WhatsApp con el mensaje escrito → presioná <b>Enter</b> (o Enviar) en WhatsApp.</li>
+                  <li>Volvé a esta ventana y, cuando termine la cuenta, tocá <b>"Abrir chat"</b> (o presioná <b>Enter</b>).</li>
+                </ol>
+                <button ref={botonRef} onClick={abrir} disabled={!listo} autoFocus
+                  className={`w-full inline-flex items-center justify-center gap-2 rounded-xl font-bold transition-colors focus:outline-none focus:ring-4 focus:ring-green-300 ${listo
+                    ? 'bg-[#25D366] hover:bg-[#1EBE5A] text-white py-4 px-4 text-lg shadow-md'
+                    : 'bg-gray-100 text-[#444444] py-3 px-4 text-base cursor-not-allowed'}`}>
+                  {listo && <WhatsAppIcon className="w-6 h-6" color="#FFFFFF" />}
+                  {listo
+                    ? `Abrir chat de ${actual.cliente.nombre} (${idx + 1}/${items.length})`
+                    : pausado
+                      ? `En pausa${restante !== null ? ` (faltan ${fmtReloj(restante)})` : ''} — ${actual.cliente.nombre}`
+                      : `Siguiente en ${fmtReloj(restante ?? 0)} — ${actual.cliente.nombre}`}
+                </button>
                 <div className="flex flex-wrap gap-2">
-                  <button onClick={() => abrir(idx, items, true)}
-                    className="inline-flex items-center gap-1.5 bg-[#25D366] hover:bg-[#1EBE5A] text-white font-semibold py-2 px-4 rounded-xl transition-colors">
-                    <WhatsAppIcon className="w-4 h-4" color="#FFFFFF" /> Abrir ahora
-                  </button>
                   {pausado
                     ? <button onClick={reanudar} className="btn-secondary">Reanudar</button>
                     : <button onClick={pausar} className="btn-secondary">Pausar</button>}
-                  <button onClick={saltar} className="btn-secondary">Saltar</button>
+                  <button onClick={saltar} className="btn-secondary" title="No se registra: el cliente sigue habilitado">Saltar</button>
                   <button onClick={cancelar} className="py-2 px-4 rounded-xl font-semibold border border-red-300 text-red-600 hover:bg-red-50">Cancelar</button>
                 </div>
-                <p className="text-xs text-[#444444]">
-                  Si el chat no se abre solo al terminar la cuenta, usá "Abrir ahora" (algunos navegadores bloquean la apertura automática).
-                </p>
               </div>
             )}
 

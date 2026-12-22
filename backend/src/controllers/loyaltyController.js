@@ -1,5 +1,6 @@
 const pool = require('../db/pool');
 const { expireClientPoints, updateClientLevel } = require('../services/loyaltyService');
+const { parseClientFilters, buildClientConditions, toWhere, ORDER_CLIENTES } = require('../services/clientFilters');
 
 // ── Config ─────────────────────────────────────────────────────
 async function getConfig(req, res, next) {
@@ -94,16 +95,14 @@ async function deleteBeneficio(req, res, next) {
 // ── Clientes ───────────────────────────────────────────────────
 async function getClientes(req, res, next) {
   try {
-    const { search, page = 1, limit = 30 } = req.query;
+    const parsed = parseClientFilters(req.query);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 30, 1), 200);
     const offset = (page - 1) * limit;
-    const params = [];
-    const conds = [];
-    if (search) {
-      params.push(`%${search}%`);
-      conds.push(`(lc.nombre ILIKE $${params.length} OR lc.whatsapp ILIKE $${params.length} OR lc.email ILIKE $${params.length})`);
-    }
-    const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
-    params.push(limit, offset);
+    const { conds, params: filterParams } = buildClientConditions(parsed.filtros);
+    const where = toWhere(conds);
+    const params = [...filterParams, limit, offset];
     const r = await pool.query(
       `SELECT lc.*,
         (SELECT MAX(s.created_at) FROM sales s
@@ -111,12 +110,11 @@ async function getClientes(req, res, next) {
             OR (s.cliente_email = lc.email AND lc.email IS NOT NULL)) as ultima_compra,
         (SELECT MAX(we.created_at) FROM whatsapp_envios we WHERE we.client_id = lc.id) as ultimo_whatsapp
        FROM loyalty_clients lc ${where}
-       ORDER BY lc.puntos_vigentes DESC
+       ${ORDER_CLIENTES}
        LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params
     );
-    const countParams = search ? [`%${search}%`] : [];
-    const total = await pool.query(`SELECT COUNT(*) FROM loyalty_clients lc ${where}`, countParams);
+    const total = await pool.query(`SELECT COUNT(*) FROM loyalty_clients lc ${where}`, filterParams);
     res.json({ data: r.rows, total: parseInt(total.rows[0].count) });
   } catch (err) { next(err); }
 }

@@ -1,5 +1,9 @@
 const pool = require('../db/pool');
+const {
+  parseClientFilters, buildClientConditions, toWhere, enteroPositivo, ORDER_CLIENTES,
+} = require('../services/clientFilters');
 
+const MAX_DESTINATARIOS = 10000;
 const MAX_NOMBRE = 100;
 const MAX_MENSAJE = 4000;
 const MODOS = ['individual', 'masivo'];
@@ -75,18 +79,62 @@ async function deleteTemplate(req, res, next) {
 }
 
 // ── Destinatarios ──────────────────────────────────────────────
+// Acepta los mismos filtros que GET /loyalty/clientes (search, template_id,
+// recibido, sin_envio_dias) y un limit opcional. Mismo orden que la tabla.
 async function getDestinatarios(req, res, next) {
   try {
+    const parsed = parseClientFilters(req.query);
+    if (parsed.error) return badRequest(res, parsed.error);
+    let limit = null;
+    if (req.query.limit !== undefined && String(req.query.limit).trim() !== '') {
+      limit = enteroPositivo(req.query.limit);
+      if (!limit || limit > MAX_DESTINATARIOS) return badRequest(res, `limit debe ser un entero entre 1 y ${MAX_DESTINATARIOS}`);
+    }
+    const { conds, params } = buildClientConditions(parsed.filtros);
+    conds.unshift(`lc.whatsapp IS NOT NULL AND TRIM(lc.whatsapp) <> ''`);
+    if (limit) params.push(limit);
     const r = await pool.query(
       `SELECT lc.id, lc.nombre, lc.whatsapp, lc.puntos_vigentes, lc.nivel, we.ultimo_envio
        FROM loyalty_clients lc
        LEFT JOIN LATERAL (
          SELECT MAX(created_at) AS ultimo_envio FROM whatsapp_envios WHERE client_id = lc.id
        ) we ON TRUE
-       WHERE lc.whatsapp IS NOT NULL AND TRIM(lc.whatsapp) <> ''
-       ORDER BY lc.puntos_vigentes DESC, lc.id`
+       ${toWhere(conds)}
+       ${ORDER_CLIENTES}
+       ${limit ? `LIMIT $${params.length}` : ''}`,
+      params
     );
     res.json(r.rows);
+  } catch (err) { next(err); }
+}
+
+// Valida { client_ids, template_id }. Devuelve { error } o { clientIds, templateId }
+function validarRecibidos(body = {}) {
+  const templateId = parseId(body.template_id);
+  if (!templateId) return { error: 'Plantilla inválida' };
+  if (!Array.isArray(body.client_ids)) return { error: 'client_ids debe ser una lista' };
+  if (body.client_ids.length > MAX_DESTINATARIOS) return { error: `Máximo ${MAX_DESTINATARIOS} clientes por consulta` };
+  const ids = [];
+  for (const v of body.client_ids) {
+    const id = parseId(v);
+    if (!id) return { error: 'client_ids contiene un ID inválido' };
+    ids.push(id);
+  }
+  return { clientIds: [...new Set(ids)], templateId };
+}
+
+// Qué clientes de la lista ya recibieron esa plantilla
+async function getRecibidos(req, res, next) {
+  try {
+    const v = validarRecibidos(req.body);
+    if (v.error) return badRequest(res, v.error);
+    if (v.clientIds.length === 0) return res.json({ ids: [] });
+    const r = await pool.query(
+      `SELECT DISTINCT client_id FROM whatsapp_envios
+       WHERE template_id = $1 AND client_id = ANY($2::int[])`,
+      [v.templateId, v.clientIds]
+    );
+    res.json({ ids: r.rows.map(x => x.client_id) });
   } catch (err) { next(err); }
 }
 
@@ -142,6 +190,6 @@ async function getEnvios(req, res, next) {
 
 module.exports = {
   getTemplates, createTemplate, updateTemplate, deleteTemplate,
-  getDestinatarios, createEnvio, getEnvios,
-  validarPlantilla,
+  getDestinatarios, createEnvio, getEnvios, getRecibidos,
+  validarPlantilla, validarRecibidos,
 };

@@ -46,9 +46,35 @@ export default function EnvioMasivoModal({ clientes, titulo, onClose }) {
     return { validos, omitidos }
   }, [clientes])
 
+  // Protección: quienes ya recibieron la plantilla elegida se omiten por defecto
+  const [yaRecibieron, setYaRecibieron] = useState(() => new Set())
+  const [verificando, setVerificando] = useState(false)
+  const [verifError, setVerifError] = useState(null)
+  const [enviarIgual, setEnviarIgual] = useState(false)
+  const [reintento, setReintento] = useState(0)
+
+  useEffect(() => {
+    setYaRecibieron(new Set())
+    setVerifError(null)
+    if (!plantilla || validos.length === 0) return
+    let vivo = true
+    setVerificando(true)
+    api.post('/whatsapp/envios/recibidos', { client_ids: validos.map(v => v.cliente.id), template_id: plantilla.id })
+      .then(r => { if (vivo) setYaRecibieron(new Set(r.data.ids)) })
+      .catch(err => { if (vivo) setVerifError(err.response?.data?.error || 'No se pudo verificar quiénes ya recibieron el mensaje') })
+      .finally(() => { if (vivo) setVerificando(false) })
+    return () => { vivo = false }
+  }, [plantilla, validos, reintento])
+
+  const repetidos = validos.filter(v => yaRecibieron.has(v.cliente.id)).length
+  const cola = enviarIgual ? validos : validos.filter(v => !yaRecibieron.has(v.cliente.id))
+
+  // Avisa al padre a quiénes se les abrió el chat (para destildarlos y recargar)
+  const cerrarFinal = () => onClose([...registrados.current])
+
   const lo = Math.max(1, Math.min(Number(minSeg) || 0, Number(maxSeg) || 0))
   const hi = Math.max(lo, Number(maxSeg) || 0, Number(minSeg) || 0)
-  const estimado = Math.max(0, validos.length - 1) * ((lo + hi) / 2)
+  const estimado = Math.max(0, cola.length - 1) * ((lo + hi) / 2)
 
   // Reloj de la cuenta regresiva (se limpia al pausar, cancelar o desmontar)
   useEffect(() => {
@@ -101,14 +127,14 @@ export default function EnvioMasivoModal({ clientes, titulo, onClose }) {
   }
 
   const iniciar = () => {
-    if (!plantilla || validos.length === 0) return
+    if (!plantilla || cola.length === 0 || verificando || verifError) return
     const ok = window.confirm(
-      `Se van a abrir ${validos.length} chats de WhatsApp, de a uno, con una espera aleatoria de ${lo} a ${hi} segundos entre cada uno.\n\n` +
+      `Se van a abrir ${cola.length} chats de WhatsApp, de a uno, con una espera aleatoria de ${lo} a ${hi} segundos entre cada uno.\n\n` +
       `Duración estimada: ~${formatDuracion(estimado)}.\n` +
       `En cada chat tenés que presionar "Enviar" en WhatsApp.\n\n¿Comenzar?`
     )
     if (!ok) return
-    const lista = validos.map(v => ({ ...v, mensaje: renderMensaje(plantilla.mensaje, v.cliente), estado: 'pendiente' }))
+    const lista = cola.map(v => ({ ...v, mensaje: renderMensaje(plantilla.mensaje, v.cliente), estado: 'pendiente' }))
     setItems(lista)
     setIdx(0)
     setFase('cola')
@@ -139,7 +165,7 @@ export default function EnvioMasivoModal({ clientes, titulo, onClose }) {
   const cerrar = () => {
     if (fase === 'cola' && !window.confirm('¿Cancelar el envío masivo en curso?')) return
     setDeadline(null)
-    onClose()
+    cerrarFinal()
   }
 
   const procesados = items.filter(i => i.estado !== 'pendiente').length
@@ -168,11 +194,30 @@ export default function EnvioMasivoModal({ clientes, titulo, onClose }) {
               <label className="text-sm font-medium mb-1 block">Plantilla</label>
               <PlantillaSelector plantillas={plantillas} value={plantilla?.id} onChange={setPlantilla} />
             </div>
-            {plantilla && validos[0] && (
+            {plantilla && verificando && <p className="text-xs text-[#444444]">Verificando quiénes ya recibieron este mensaje...</p>}
+            {plantilla && verifError && (
+              <p className="text-sm text-red-600 bg-red-50 rounded-xl px-3 py-2">
+                {verifError}. <button onClick={() => setReintento(n => n + 1)} className="underline font-medium">Reintentar</button>
+              </p>
+            )}
+            {plantilla && !verificando && !verifError && repetidos > 0 && (
+              <div className="text-sm bg-amber-50 text-amber-800 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <b>{repetidos}</b> {repetidos === 1 ? 'ya recibió este mensaje' : 'ya recibieron este mensaje'}
+                  {enviarIgual ? ' y se incluyen' : ' y se omiten'}.
+                </span>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" className="rounded text-mimi-500 focus:ring-mimi-500"
+                    checked={enviarIgual} onChange={e => setEnviarIgual(e.target.checked)} />
+                  Enviarles igual
+                </label>
+              </div>
+            )}
+            {plantilla && cola[0] && (
               <div>
-                <p className="text-xs text-[#444444] mb-1">Vista previa ({validos[0].cliente.nombre})</p>
+                <p className="text-xs text-[#444444] mb-1">Vista previa ({cola[0].cliente.nombre})</p>
                 <div className="text-sm whitespace-pre-wrap bg-[#E7FFDB] border border-green-200 rounded-xl px-3 py-2">
-                  {renderMensaje(plantilla.mensaje, validos[0].cliente)}
+                  {renderMensaje(plantilla.mensaje, cola[0].cliente)}
                 </div>
               </div>
             )}
@@ -188,11 +233,11 @@ export default function EnvioMasivoModal({ clientes, titulo, onClose }) {
             </div>
             <ListaOmitidos omitidos={omitidos} />
             <div className="flex gap-2">
-              <button onClick={iniciar} disabled={!plantilla || validos.length === 0}
+              <button onClick={iniciar} disabled={!plantilla || cola.length === 0 || verificando || !!verifError}
                 className="flex-1 bg-[#25D366] hover:bg-[#1EBE5A] text-white font-semibold py-2 px-4 rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-                Iniciar envío ({validos.length})
+                Iniciar envío ({cola.length})
               </button>
-              <button onClick={onClose} className="btn-secondary flex-1">Cancelar</button>
+              <button onClick={cerrarFinal} className="btn-secondary flex-1">Cancelar</button>
             </div>
           </div>
         )}
@@ -262,7 +307,7 @@ export default function EnvioMasivoModal({ clientes, titulo, onClose }) {
               ))}
             </div>
             <ListaOmitidos omitidos={omitidos} />
-            {fase === 'fin' && <button onClick={onClose} className="btn-primary w-full">Cerrar</button>}
+            {fase === 'fin' && <button onClick={cerrarFinal} className="btn-primary w-full">Cerrar</button>}
           </div>
         )}
       </div>

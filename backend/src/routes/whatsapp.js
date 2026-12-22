@@ -18,5 +18,7 @@ router.get('/destinatarios', ctrl.getDestinatarios);
 // Historial de envíos
 router.get('/envios', ctrl.getEnvios);
 router.post('/envios', ctrl.createEnvio);
+// ¿Quiénes de estos clientes ya recibieron la plantilla?
+router.post('/envios/recibidos', ctrl.getRecibidos);
 
 module.exports = router;

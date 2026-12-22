@@ -1,10 +1,12 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import api from '../../services/api'
 import toast from 'react-hot-toast'
 import { fmtPts, parseTS, NIVEL_BADGE, TIPO_BADGE, TIPO_LABEL } from './fidelizacionUtils'
 import WhatsAppIcon from '../../components/whatsapp/WhatsAppIcon'
 import EnviarWhatsAppModal from '../../components/whatsapp/EnviarWhatsAppModal'
 import EnvioMasivoModal from '../../components/whatsapp/EnvioMasivoModal'
+import ClientesFiltros, { AccionesWhatsApp, FILTROS_INICIALES, buildFiltrosParams } from '../../components/whatsapp/ClientesFiltros'
+import { usePlantillasWhatsApp } from '../../components/whatsapp/PlantillaSelector'
 import { normalizarTelefonoAR, tiempoRelativo } from '../../utils/whatsapp'
 
 const TH = 'py-3 px-4 text-xs font-semibold uppercase tracking-wide text-[#444444]'
@@ -23,22 +25,61 @@ export default function Clientes() {
   const [destinatarios, setDestinatarios] = useState([])
   const [waIndividual, setWaIndividual] = useState(null)
   const [waMasivo, setWaMasivo] = useState(null) // { titulo, clientes }
+  const [filtros, setFiltros] = useState(FILTROS_INICIALES)
+  const [nTildar, setNTildar] = useState(100)
+  const plantillas = usePlantillasWhatsApp()
+  const reqClientes = useRef(0)
+  const reqDest = useRef(0)
 
+  const qs = buildFiltrosParams(search, filtros).toString()
+  const filtrado = qs !== ''
+
+  // Ignora respuestas viejas si el usuario cambió los filtros mientras tanto
   const load = useCallback(async () => {
+    const n = ++reqClientes.current
     try {
-      const r = await api.get(`/loyalty/clientes?search=${encodeURIComponent(search)}&page=${page}&limit=30`)
-      setClientes(r.data.data); setTotal(r.data.total)
-    } catch { toast.error('Error al cargar clientes') }
-  }, [search, page])
+      const r = await api.get(`/loyalty/clientes?${qs}${qs && '&'}page=${page}&limit=30`)
+      if (n === reqClientes.current) { setClientes(r.data.data); setTotal(r.data.total) }
+    } catch (err) { if (n === reqClientes.current) toast.error(err.response?.data?.error || 'Error al cargar clientes') }
+  }, [qs, page])
 
+  // Todos los clientes filtrados con WhatsApp (mismo orden que la tabla)
   const loadDestinatarios = useCallback(() => {
-    api.get('/whatsapp/destinatarios').then(r => setDestinatarios(r.data)).catch(() => {})
-  }, [])
+    const n = ++reqDest.current
+    api.get(`/whatsapp/destinatarios?${qs}`)
+      .then(r => { if (n === reqDest.current) setDestinatarios(r.data) })
+      .catch(() => { if (n === reqDest.current) setDestinatarios([]) })
+  }, [qs])
 
   useEffect(() => { load() }, [load])
   useEffect(() => { loadDestinatarios() }, [loadDestinatarios])
 
-  const totalValidos = destinatarios.filter(d => normalizarTelefonoAR(d.whatsapp)).length
+  const cambiarFiltros = (f) => { setFiltros(f); setPage(1) }
+
+  const validosFiltrados = destinatarios.filter(d => normalizarTelefonoAR(d.whatsapp))
+  const totalValidos = validosFiltrados.length
+
+  const tildarPrimeros = () => {
+    const n = parseInt(nTildar, 10)
+    if (!(n > 0)) return
+    const elegidos = validosFiltrados.slice(0, n)
+    setSeleccion(new Map(elegidos.map(c => [c.id, c])))
+    toast.success(`${elegidos.length} cliente${elegidos.length !== 1 ? 's' : ''} tildado${elegidos.length !== 1 ? 's' : ''}`)
+  }
+
+  // Al cerrar el envío masivo: destildar a quienes se les abrió el chat y recargar
+  const cerrarMasivo = (enviadosIds = []) => {
+    setWaMasivo(null)
+    if (enviadosIds.length) {
+      setSeleccion(prev => {
+        const m = new Map(prev)
+        enviadosIds.forEach(id => m.delete(id))
+        return m
+      })
+    }
+    despuesDeEnviar()
+  }
+
   const validosPagina = clientes.filter(c => normalizarTelefonoAR(c.whatsapp))
   const todosPaginaSel = validosPagina.length > 0 && validosPagina.every(c => seleccion.has(c.id))
 
@@ -129,23 +170,16 @@ export default function Clientes() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-3">
-        <input className="input-field flex-1 min-w-[220px]" placeholder="Buscar por nombre, WhatsApp o email..." value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} />
-        <div className="flex flex-wrap gap-2">
-          <button disabled={seleccion.size === 0}
-            onClick={() => setWaMasivo({ titulo: `Enviar a seleccionados (${seleccion.size})`, clientes: [...seleccion.values()] })}
-            className="inline-flex items-center gap-1.5 border border-[#25D366] text-[#128C4B] hover:bg-green-50 font-semibold py-2 px-3 rounded-xl text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-            <WhatsAppIcon className="w-4 h-4" /> Enviar a seleccionados ({seleccion.size})
-          </button>
-          <button disabled={totalValidos === 0}
-            onClick={() => setWaMasivo({ titulo: `Enviar a todos (${totalValidos})`, clientes: destinatarios })}
-            className="inline-flex items-center gap-1.5 bg-[#25D366] hover:bg-[#1EBE5A] text-white font-semibold py-2 px-3 rounded-xl text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
-            <WhatsAppIcon className="w-4 h-4" color="#FFFFFF" /> Enviar a todos ({totalValidos})
-          </button>
-          {seleccion.size > 0 && (
-            <button onClick={() => setSeleccion(new Map())} className="text-xs text-[#444444] hover:underline px-1">Limpiar selección</button>
-          )}
-        </div>
+      <div className="card p-4 space-y-3">
+        <input className="input-field" placeholder="Buscar por nombre, WhatsApp o email..." value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} />
+        <ClientesFiltros plantillas={plantillas} filtros={filtros} onChange={cambiarFiltros} />
+        <AccionesWhatsApp
+          nTildar={nTildar} setNTildar={setNTildar} onTildar={tildarPrimeros}
+          totalValidos={totalValidos} seleccionCount={seleccion.size} onLimpiar={() => setSeleccion(new Map())}
+          filtrado={filtrado}
+          onEnviarSeleccionados={() => setWaMasivo({ titulo: `Enviar a seleccionados (${seleccion.size})`, clientes: [...seleccion.values()] })}
+          onEnviarTodos={() => setWaMasivo({ titulo: `${filtrado ? 'Enviar a todos los filtrados' : 'Enviar a todos'} (${totalValidos})`, clientes: destinatarios })}
+        />
       </div>
       <div className="card p-0">
         <div className="overflow-x-auto">
@@ -195,7 +229,7 @@ export default function Clientes() {
                 </tr>
               )
             })}
-            {clientes.length === 0 && <tr><td colSpan="7" className="text-center py-10 text-[#444444]">No hay clientes registrados aún</td></tr>}
+            {clientes.length === 0 && <tr><td colSpan="7" className="text-center py-10 text-[#444444]">{filtrado ? 'Ningún cliente coincide con la búsqueda o los filtros' : 'No hay clientes registrados aún'}</td></tr>}
           </tbody>
         </table>
         </div>
@@ -215,7 +249,7 @@ export default function Clientes() {
       )}
       {waMasivo && (
         <EnvioMasivoModal titulo={waMasivo.titulo} clientes={waMasivo.clientes}
-          onClose={() => { setWaMasivo(null); despuesDeEnviar() }} />
+          onClose={cerrarMasivo} />
       )}
     </div>
   )

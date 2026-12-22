@@ -30,4 +30,32 @@ function requireRole(...roles) {
   };
 }
 
-module.exports = { authenticateToken, requireAdmin, requireRole };
+// Permiso por usuario para enviar mensajes de WhatsApp. Los admin siempre pueden;
+// el resto necesita puede_whatsapp y estar activo. Se lee de la base en cada
+// request (no del JWT) para que un cambio del admin aplique al instante.
+function makeRequireWhatsApp(db) {
+  return async function requireWhatsApp(req, res, next) {
+    if (req.user?.role === 'admin') return next();
+    const id = Number(req.user?.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(403).json({ error: 'No tenés permiso para enviar mensajes de WhatsApp' });
+    }
+    try {
+      const r = await db.query('SELECT puede_whatsapp, activo FROM users WHERE id = $1', [id]);
+      const u = r.rows[0];
+      if (u && u.puede_whatsapp === true && u.activo === true) return next();
+      return res.status(403).json({ error: 'No tenés permiso para enviar mensajes de WhatsApp' });
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
+// pool se carga recién al usar el middleware real (los tests inyectan un mock)
+let requireWhatsAppReal = null;
+function requireWhatsApp(req, res, next) {
+  if (!requireWhatsAppReal) requireWhatsAppReal = makeRequireWhatsApp(require('../db/pool'));
+  return requireWhatsAppReal(req, res, next);
+}
+
+module.exports = { authenticateToken, requireAdmin, requireRole, requireWhatsApp, makeRequireWhatsApp };

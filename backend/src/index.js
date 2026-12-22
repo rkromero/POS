@@ -202,6 +202,8 @@ async function runMigrations() {
       )
     `);
     await client.query(`CREATE INDEX IF NOT EXISTS idx_whatsapp_envios_client ON whatsapp_envios (client_id, created_at DESC)`);
+    // Permiso por usuario para enviar WhatsApp (los admin siempre pueden)
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS puede_whatsapp BOOLEAN NOT NULL DEFAULT FALSE`);
     // Tablas de merma de productos
     await client.query(`
       CREATE TABLE IF NOT EXISTS mermas (

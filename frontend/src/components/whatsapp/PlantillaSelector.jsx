@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import api from '../../services/api'
 import toast from 'react-hot-toast'
+import { useAuth } from '../../context/AuthContext'
 
 // Carga las plantillas activas de WhatsApp
 export function usePlantillasWhatsApp() {
@@ -17,11 +18,14 @@ export function usePlantillasWhatsApp() {
 
 // Lista de plantillas para elegir una (radio)
 export default function PlantillaSelector({ plantillas, value, onChange }) {
+  const { user } = useAuth()
   if (plantillas === null) return <p className="text-sm text-[#444444] py-2">Cargando plantillas...</p>
   if (plantillas.length === 0) {
     return (
       <p className="text-sm text-[#444444] bg-mimi-50 rounded-xl px-3 py-2">
-        No hay plantillas. Creá una en la pestaña <b>Mensajes WhatsApp</b>.
+        {user?.role === 'admin'
+          ? <>No hay plantillas. Creá una en la pestaña <b>Mensajes WhatsApp</b>.</>
+          : 'No hay mensajes cargados. Pedile al administrador que cargue mensajes.'}
       </p>
     )
   }

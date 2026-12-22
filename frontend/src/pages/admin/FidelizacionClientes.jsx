@@ -12,7 +12,9 @@ import { normalizarTelefonoAR, tiempoRelativo } from '../../utils/whatsapp'
 const TH = 'py-3 px-4 text-xs font-semibold uppercase tracking-wide text-[#444444]'
 
 // ── Clientes ───────────────────────────────────────────────────────────────
-export default function Clientes() {
+// soloEnvio: vista para usuarios no admin (cajero/local con permiso de WhatsApp):
+// usa /whatsapp/clientes y oculta el detalle y el ajuste de puntos.
+export default function Clientes({ soloEnvio = false }) {
   const [clientes, setClientes] = useState([])
   const [total, setTotal] = useState(0)
   const [search, setSearch] = useState('')
@@ -38,10 +40,11 @@ export default function Clientes() {
   const load = useCallback(async () => {
     const n = ++reqClientes.current
     try {
-      const r = await api.get(`/loyalty/clientes?${qs}${qs && '&'}page=${page}&limit=30`)
+      const base = soloEnvio ? '/whatsapp/clientes' : '/loyalty/clientes'
+      const r = await api.get(`${base}?${qs}${qs && '&'}page=${page}&limit=30`)
       if (n === reqClientes.current) { setClientes(r.data.data); setTotal(r.data.total) }
     } catch (err) { if (n === reqClientes.current) toast.error(err.response?.data?.error || 'Error al cargar clientes') }
-  }, [qs, page])
+  }, [qs, page, soloEnvio])
 
   // Todos los clientes filtrados con WhatsApp (mismo orden que la tabla)
   const loadDestinatarios = useCallback(() => {
@@ -223,7 +226,7 @@ export default function Clientes() {
                         className="p-1.5 rounded-lg hover:bg-green-50 disabled:cursor-not-allowed disabled:hover:bg-transparent">
                         <WhatsAppIcon className="w-5 h-5" color={valido ? '#25D366' : '#D1D5DB'} />
                       </button>
-                      <button onClick={() => openDetail(c)} className="text-mimi-500 hover:underline text-xs font-medium whitespace-nowrap">Ver detalle</button>
+                      {!soloEnvio && <button onClick={() => openDetail(c)} className="text-mimi-500 hover:underline text-xs font-medium whitespace-nowrap">Ver detalle</button>}
                     </div>
                   </td>
                 </tr>

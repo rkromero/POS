@@ -1,23 +1,19 @@
 import { useEffect, useState } from 'react'
 import api from '../../services/api'
 import toast from 'react-hot-toast'
-import WhatsAppIcon from './WhatsAppIcon'
 import PlantillaEditorModal from './PlantillaEditorModal'
 import HistorialEnvios from './HistorialEnvios'
-import { getModoApertura, setModoApertura } from '../../utils/whatsapp'
+import ModoAperturaSelector from './ModoAperturaSelector'
 
 // Pestaña "Mensajes WhatsApp": plantillas, preferencia de apertura e historial
 export default function MensajesWhatsApp() {
   const [plantillas, setPlantillas] = useState([])
   const [editor, setEditor] = useState(null) // null | { plantilla } (plantilla null = nueva)
-  const [modo, setModo] = useState(getModoApertura())
 
   const load = () => api.get('/whatsapp/templates')
     .then(r => setPlantillas(r.data))
     .catch(() => toast.error('Error al cargar las plantillas'))
   useEffect(() => { load() }, [])
-
-  const cambiarModo = (m) => { setModoApertura(m); setModo(m) }
 
   const eliminar = async (p) => {
     if (!window.confirm(`¿Eliminar la plantilla "${p.nombre}"?`)) return
@@ -30,17 +26,7 @@ export default function MensajesWhatsApp() {
 
   return (
     <div className="space-y-5">
-      <div className="card p-4 flex flex-wrap items-center gap-x-5 gap-y-2">
-        <span className="flex items-center gap-2 text-sm font-semibold"><WhatsAppIcon className="w-5 h-5" /> Abrir con:</span>
-        {[{ id: 'app', label: 'App de escritorio' }, { id: 'web', label: 'WhatsApp Web' }].map(o => (
-          <label key={o.id} className="flex items-center gap-2 text-sm cursor-pointer">
-            <input type="radio" name="wa_modo" className="text-mimi-500 focus:ring-mimi-500"
-              checked={modo === o.id} onChange={() => cambiarModo(o.id)} />
-            {o.label}
-          </label>
-        ))}
-        <span className="text-xs text-[#AAAAAA] w-full sm:w-auto">En celulares siempre se usa wa.me. Se guarda en este navegador.</span>
-      </div>
+      <ModoAperturaSelector />
 
       <div className="space-y-3">
         <div className="flex items-center justify-between">

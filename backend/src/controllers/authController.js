@@ -37,6 +37,8 @@ async function login(req, res, next) {
       local_id: user.local_id,
       local_nombre: user.local_nombre,
       local_logo: user.local_logo,
+      // Sólo para mostrar el menú; el backend lo vuelve a verificar en la base
+      puede_whatsapp: user.puede_whatsapp === true,
     };
 
     const { accessToken, refreshToken } = generateTokens(payload);
@@ -73,6 +75,7 @@ async function refresh(req, res, next) {
     const newPayload = {
       id: user.id, nombre: user.nombre, email: user.email, role: user.role,
       local_id: user.local_id, local_nombre: user.local_nombre, local_logo: user.local_logo,
+      puede_whatsapp: user.puede_whatsapp === true,
     };
 
     const { accessToken, refreshToken: newRefresh } = generateTokens(newPayload);

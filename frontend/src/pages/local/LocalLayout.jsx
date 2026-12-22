@@ -1,5 +1,6 @@
 import { Outlet, useLocation } from 'react-router-dom'
 import Sidebar from '../../components/Sidebar'
+import { useAuth } from '../../context/AuthContext'
 
 const localLinks = [
   { to: '/local', icon: '🛒', label: 'Caja / POS' },
@@ -15,12 +16,17 @@ const localLinks = [
 
 export default function LocalLayout() {
   const { pathname } = useLocation()
+  const { user } = useAuth()
+  // El ítem de WhatsApp sólo aparece si el admin habilitó a este usuario
+  const links = user?.puede_whatsapp
+    ? [...localLinks, { to: '/local/whatsapp', icon: '💬', label: 'WhatsApp' }]
+    : localLinks
   // El POS ocupa toda la pantalla y deja lugar al botón de menú en su barra superior
   const isPOS = pathname === '/local' || pathname === '/local/'
 
   return (
     <div className="min-h-[100dvh] bg-gray-50">
-      <Sidebar links={localLinks} collapsible />
+      <Sidebar links={links} collapsible />
       <main
         className={
           isPOS

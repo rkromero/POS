@@ -8,7 +8,7 @@ const ROLE_BADGES = {
   cajero: { label: 'Cajero', className: 'bg-blue-100 text-blue-700' },
 }
 
-const EMPTY = { nombre: '', email: '', password: '', role: 'local', local_id: '', activo: true }
+const EMPTY = { nombre: '', email: '', password: '', role: 'local', local_id: '', activo: true, puede_whatsapp: false }
 
 export default function AdminUsers() {
   const [users, setUsers] = useState([])
@@ -35,7 +35,7 @@ export default function AdminUsers() {
 
   const openCreate = () => { setForm(EMPTY); setEditing(null); setShowModal(true) }
   const openEdit = (u) => {
-    setForm({ nombre: u.nombre, email: u.email, password: '', role: u.role, local_id: u.local_id || '', activo: u.activo })
+    setForm({ nombre: u.nombre, email: u.email, password: '', role: u.role, local_id: u.local_id || '', activo: u.activo, puede_whatsapp: u.puede_whatsapp === true })
     setEditing(u.id)
     setShowModal(true)
   }
@@ -86,6 +86,9 @@ export default function AdminUsers() {
                   <span className={`text-xs px-2 py-1 rounded-full font-medium ${(ROLE_BADGES[u.role] || ROLE_BADGES.local).className}`}>
                     {(ROLE_BADGES[u.role] || { label: u.role }).label}
                   </span>
+                  {u.role !== 'admin' && u.puede_whatsapp && (
+                    <span className="ml-1.5 text-xs px-2 py-1 rounded-full font-medium bg-green-100 text-green-700" title="Puede enviar mensajes de WhatsApp">WhatsApp</span>
+                  )}
                 </td>
                 <td className="py-3 px-4 text-[#444444]">{u.local_nombre || '—'}</td>
                 <td className="py-3 px-4">
@@ -148,6 +151,12 @@ export default function AdminUsers() {
                     {locals.map(l => <option key={l.id} value={l.id}>{l.nombre}</option>)}
                   </select>
                 </div>
+              )}
+              {(form.role === 'local' || form.role === 'cajero') && (
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={form.puede_whatsapp} onChange={e => set('puede_whatsapp', e.target.checked)} className="rounded" />
+                  <span className="text-sm">Puede enviar mensajes de WhatsApp</span>
+                </label>
               )}
               {editing && (
                 <label className="flex items-center gap-2 cursor-pointer">

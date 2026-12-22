@@ -20,6 +20,7 @@ import MermaProductos from './pages/local/MermaProductos'
 import Canjes from './pages/local/Canjes'
 import CajeroLayout from './pages/cajero/CajeroLayout'
 import ACobrar from './pages/cajero/ACobrar'
+import WhatsAppEnvios from './pages/WhatsAppEnvios'
 import AdminFactoryOrders from './pages/admin/FactoryOrders'
 import WholesaleClients from './pages/admin/WholesaleClients'
 import WholesaleOrders from './pages/admin/WholesaleOrders'
@@ -58,11 +59,13 @@ export default function App() {
           <Route path="merma" element={<MermaProductos />} />
           <Route path="pedido-fabrica" element={<PedidoFabrica />} />
           <Route path="canjes" element={<Canjes />} />
+          <Route path="whatsapp" element={<WhatsAppEnvios />} />
         </Route>
         <Route path="/cajero" element={<PrivateRoute role="cajero"><CajeroLayout /></PrivateRoute>}>
           <Route index element={<ACobrar />} />
           <Route path="pos" element={<POS />} />
           <Route path="cierre-caja" element={<CierreCaja />} />
+          <Route path="whatsapp" element={<WhatsAppEnvios />} />
         </Route>
         <Route path="/mis-puntos" element={<MisPuntos />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
